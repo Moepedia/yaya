@@ -16,9 +16,9 @@ class ProviderTests(unittest.TestCase):
     def test_unknown_provider_is_disabled(self):
         self.assertEqual(payments.normalize_provider("stripe!"), "disabled")
 
-    def test_default_provider_is_manual(self):
+    def test_default_provider_is_disabled(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(payments.get_provider(), payments.PROVIDER_MANUAL)
+            self.assertEqual(payments.get_provider(), payments.PROVIDER_DISABLED)
 
     def test_env_provider_is_read(self):
         with patch.dict(os.environ, {"PAYMENT_PROVIDER": "telegram"}, clear=True):

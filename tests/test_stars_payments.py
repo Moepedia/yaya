@@ -530,88 +530,28 @@ class BuyWithStarsTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True):
             asyncio.run(buy_command(update, context, db))
 
-    def test_package_list_shows_stars_prices(self):
+    def test_buy_returns_free_notice_even_when_stars_env_is_set(self):
+        db = StatefulDB()
         update = FakeUpdate()
-        self.run_buy(update, FakeContext([]), StatefulDB())
+        self.run_buy(update, FakeContext([]), db)
         text = update.message.replies[0]
-        self.assertIn("/buy starter", text)
-        self.assertIn("50 ⭐", text)
-        self.assertIn("Telegram Stars", text)
-        self.assertNotIn("USD 1.00", text)
-
-    def test_buy_creates_an_xtr_order_without_provider_token(self):
-        db = StatefulDB()
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db)
-
-        self.assertEqual(db.created, [(100, "starter", 5, 50, "XTR", "stars")])
-        self.assertEqual(len(update.message.invoices), 1)
-        invoice = update.message.invoices[0]
-        self.assertEqual(invoice["currency"], "XTR")
-        self.assertEqual(invoice.get("provider_token", ""), "")
-        self.assertEqual(invoice["prices"][0].amount, 50)
-        self.assertEqual(invoice["payload"], "PAY-STARS1")
-
-    def test_buy_confirms_the_order_reference(self):
-        db = StatefulDB()
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db)
-        self.assertIn("PAY-STARS1", update.message.replies[0])
-        self.assertIn("50 ⭐", update.message.replies[0])
-
-    def test_explicit_stars_price_of_the_package_is_used(self):
-        db = StatefulDB()
-        db.settings[payments.PACKAGES_SETTING_KEY] = (
-            '[{"id": "vip", "name": "VIP", "credits": 10, "price": 900, "stars": 333}]'
-        )
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["vip"]), db)
-        self.assertEqual(db.created, [(100, "vip", 10, 333, "XTR", "stars")])
-        self.assertEqual(update.message.invoices[0]["prices"][0].amount, 333)
-
-    def test_failed_stars_invoice_cancels_the_order(self):
-        db = StatefulDB()
-        update = FakeUpdate(message=FailingInvoiceMessage())
-        self.run_buy(update, FakeContext(["starter"]), db)
-        self.assertEqual(db.cancelled, ["PAY-STARS1"])
-        self.assertIn("cancelled", update.message.replies[0])
-
-    def test_unknown_package_is_refused(self):
-        db = StatefulDB()
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["nope"]), db)
-        self.assertIn("Unknown package", update.message.replies[0])
+        self.assertIn("100% FREE", text)
         self.assertEqual(db.created, [])
+        self.assertEqual(update.message.invoices, [])
+
+    def test_buy_with_package_creates_no_xtr_order_or_invoice(self):
+        db = StatefulDB()
+        update = FakeUpdate()
+        self.run_buy(update, FakeContext(["starter"]), db)
+
+        self.assertEqual(db.created, [])
+        self.assertEqual(update.message.invoices, [])
+        self.assertIn("100% FREE", update.message.replies[0])
 
     def test_stars_buy_still_requires_registration(self):
         update = FakeUpdate()
         self.run_buy(update, FakeContext(["starter"]), StatefulDB(exists_ids=()))
         self.assertIn("register first", update.message.replies[0].lower())
-
-    def test_order_creation_failure_is_reported(self):
-        db = StatefulDB()
-        db.fail_create = True
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db)
-        self.assertIn("Could not create", update.message.replies[0])
-        self.assertEqual(update.message.invoices, [])
-
-    def test_manual_provider_keeps_working(self):
-        db = StatefulDB()
-        update = FakeUpdate()
-        with patch.dict(os.environ, MANUAL_ENV, clear=True):
-            asyncio.run(buy_command(update, FakeContext(["starter"]), db))
-        self.assertEqual(db.created, [(100, "starter", 5, 100, "USD", "manual")])
-        self.assertEqual(update.message.invoices, [])
-        self.assertIn("IBAN XX00 1234", update.message.replies[0])
-
-    def test_fiat_provider_without_token_is_refused_before_the_order(self):
-        db = StatefulDB()
-        update = FakeUpdate()
-        with patch.dict(os.environ, {"PAYMENT_PROVIDER": "telegram"}, clear=True):
-            asyncio.run(buy_command(update, FakeContext(["starter"]), db))
-        self.assertEqual(db.created, [])
-        self.assertIn("not configured", update.message.replies[0])
 
 
 # ---------------------------------------------------------------------------
@@ -632,10 +572,11 @@ class StarsPreCheckoutTests(unittest.TestCase):
         self.assertFalse(query.answers[0][0])
         self.assertTrue(query.answers[0][1])
 
-    def test_matching_stars_order_is_accepted(self):
+    def test_matching_stars_order_is_refused_in_free_mode(self):
         query = FakePreCheckoutQuery()
         self.run_precheckout(self.make_update(query), db_with_order())
-        self.assertEqual(query.answers, [(True, None)])
+        self.assert_refused(query)
+        self.assertIn("free", query.answers[0][1].lower())
 
     def test_unknown_order_is_refused(self):
         query = FakePreCheckoutQuery(payload="PAY-UNKNOWN")
@@ -656,7 +597,7 @@ class StarsPreCheckoutTests(unittest.TestCase):
         query = FakePreCheckoutQuery(total_amount=1)
         self.run_precheckout(self.make_update(query), db_with_order())
         self.assert_refused(query)
-        self.assertIn("price", query.answers[0][1])
+        self.assertIn("free", query.answers[0][1].lower())
 
     def test_stars_order_paid_in_fiat_is_refused(self):
         query = FakePreCheckoutQuery(currency="USD", total_amount=50)
@@ -1078,7 +1019,7 @@ class StarsAdminAndListingTests(unittest.TestCase):
             asyncio.run(paystats_command(update, FakeContext([]), db))
         self.assertNotIn("top-secret", update.message.replies[0])
 
-    def test_health_reports_stars(self):
+    def test_health_reports_free_mode(self):
         from handlers.admin_commands import health_command
 
         db = db_with_order()
@@ -1086,9 +1027,8 @@ class StarsAdminAndListingTests(unittest.TestCase):
         with patch.dict(os.environ, STARS_ENV, clear=True):
             asyncio.run(health_command(update, FakeContext([]), db))
         text = update.message.replies[0]
-        self.assertIn("Telegram Stars", text)
-        self.assertIn("XTR", text)
-        self.assertIn("no provider token required", text)
+        self.assertIn("Free mode", text)
+        self.assertIn("payments disabled", text)
 
     def test_confirmorder_warns_about_stars_orders(self):
         db = db_with_order()

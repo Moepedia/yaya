@@ -23,8 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Download Chromium for Playwright.
-RUN playwright install chromium
+# Download Chromium and all required shared libraries for Debian 12 slim.
+RUN playwright install --with-deps chromium
 
 COPY . .
 

@@ -34,8 +34,8 @@ CHANNEL_URL = _get_env_str("CHANNEL_URL", "https://t.me/pk_oa")
 # Admin configuration
 ADMIN_USER_ID = _get_env_int("ADMIN_USER_ID", 123456789)
 
-# Credits configuration
-VERIFY_COST = _get_env_int("VERIFY_COST", 1)  # Credits deducted per verification
+# Credits configuration (Free mode: all verifications cost 0 credits)
+VERIFY_COST = 0  # Free: no credits deducted per verification
 CHECKIN_REWARD = _get_env_int("CHECKIN_REWARD", 1)  # Daily check-in reward
 INVITE_REWARD = _get_env_int("INVITE_REWARD", 2)  # Referral reward
 REGISTER_REWARD = _get_env_int("REGISTER_REWARD", 1)  # Sign-up bonus
@@ -98,13 +98,8 @@ SHEERID_PROXY_POOL = _get_env_bool("SHEERID_PROXY_POOL", False)
 # Per-platform CAPTCHA overrides use the same suffix, e.g.
 #   SHEERID_CAPTCHA_SITEKEY_SPOTIFY=..., CAPTCHA_SERVICE_SPOTIFY=capsolver
 
-# Payment process configuration (buying credit packages).
-# Provider: "stars" (Telegram Stars, currency XTR - no provider token needed),
-# "telegram" (Telegram Payments with a provider token, fiat), "manual"
-# (bank/crypto transfer that the admin confirms with /confirmorder) or "disabled".
-# Telegram requires digital goods and services to be sold for Telegram Stars, so
-# "stars" is the recommended value for this bot.
-PAYMENT_PROVIDER = _get_env_str("PAYMENT_PROVIDER", "manual")
+# Payment process configuration (disabled by default in free mode).
+PAYMENT_PROVIDER = _get_env_str("PAYMENT_PROVIDER", "disabled")
 # Provider token from @BotFather (Telegram Payments) - only required for
 # provider=telegram. Telegram Stars never uses it.
 # It is a secret: it is never logged and never shown in bot replies.
@@ -121,12 +116,16 @@ PAYMENT_PACKAGES = _get_env_str("PAYMENT_PACKAGES", "")
 # Payment details shown for the manual provider (bank account / crypto wallet)
 PAYMENT_INSTRUCTIONS = _get_env_str("PAYMENT_INSTRUCTIONS", "")
 
-# Database configuration
-MYSQL_HOST = _get_env_str("MYSQL_HOST", "localhost")
-MYSQL_PORT = _get_env_int("MYSQL_PORT", 3306)
-MYSQL_USER = _get_env_str("MYSQL_USER", "exabot_user")
-MYSQL_PASSWORD = _get_env_str("MYSQL_PASSWORD", "")
-MYSQL_DATABASE = _get_env_str("MYSQL_DATABASE", "exabot_verify")
+# Database configuration (supports standard MYSQL_* and Railway MYSQL* env vars)
+MYSQL_HOST = os.getenv("MYSQL_HOST") or os.getenv("MYSQLHOST") or "localhost"
+MYSQL_PORT = _get_env_int("MYSQL_PORT", _get_env_int("MYSQLPORT", 3306))
+MYSQL_USER = os.getenv("MYSQL_USER") or os.getenv("MYSQLUSER") or "exabot_user"
+MYSQL_PASSWORD = (
+    os.getenv("MYSQL_PASSWORD")
+    if os.getenv("MYSQL_PASSWORD") is not None
+    else (os.getenv("MYSQLPASSWORD") or "")
+)
+MYSQL_DATABASE = os.getenv("MYSQL_DATABASE") or os.getenv("MYSQLDATABASE") or "exabot_verify"
 
 # Security: Mask sensitive values in logs
 LOG_SENSITIVE_DATA = _get_env_bool("LOG_SENSITIVE_DATA", False)

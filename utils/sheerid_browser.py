@@ -12,6 +12,7 @@ import logging
 import os
 import random
 import re
+import sys
 import time
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
@@ -251,6 +252,25 @@ def open_ctx(
     )
 
 
+def resolve_headless(headless: bool = False) -> bool:
+    """Resolve Chromium headless mode safely for desktop and Linux containers.
+
+    Honors ``SHEERID_HEADLESS`` when set (``1``/``true``/``yes``/``on`` or
+    ``0``/``false``/``no``/``off``). On Linux without an X11 or Wayland display
+    (such as Railway or Docker containers), automatically falls back to True so
+    Chromium can launch without a display server.
+    """
+    raw = (os.getenv("SHEERID_HEADLESS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if not headless and sys.platform.startswith("linux"):
+        if not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY"):
+            return True
+    return bool(headless)
+
+
 class BrowserUnavailable(RuntimeError):
     """Chromium could not start; the caller can fall back to HTTP."""
 
@@ -269,7 +289,7 @@ class SheerIDBrowser:
     ):
         self.verification_id = verification_id
         self.url = url
-        self.headless = headless
+        self.headless = resolve_headless(headless)
         self.proxy = proxy
         self.viewport = viewport or pick_viewport()
         self.timezone_id = timezone_id or "America/New_York"

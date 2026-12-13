@@ -168,19 +168,19 @@ class StandardVerificationTests(unittest.TestCase):
         self.assertEqual(FakeVerifier.created, 1)
         self.assertEqual(FakeVerifier.closed, 1)
 
-    def test_failure_refunds_credits(self):
+    def test_failure_does_not_charge_credits(self):
         update = FakeUpdate()
         db = FakeDB()
         self._run(FailingVerifier, db, update, FakeContext([URL]))
 
-        self.assertEqual(db.deduct_calls, 1)
-        self.assertEqual(db.refund_calls, 1)
+        self.assertEqual(db.deduct_calls, 0)
+        self.assertEqual(db.refund_calls, 0)
         self.assertEqual(db.balance, 10)
         self.assertEqual(db.verification_records[0]["status"], "failed")
         # CAPTCHA-specific guidance is shown
         self.assertTrue(any("CAPTCHA" in text for text in update.message.edits))
 
-    def test_verifier_exception_refunds_credits(self):
+    def test_verifier_exception_does_not_charge_credits(self):
         class ExplodingVerifier(FakeVerifier):
             def verify(self, captcha_token=None):
                 raise RuntimeError("boom")
@@ -189,7 +189,8 @@ class StandardVerificationTests(unittest.TestCase):
         db = FakeDB()
         self._run(ExplodingVerifier, db, update, FakeContext([URL]))
 
-        self.assertEqual(db.refund_calls, 1)
+        self.assertEqual(db.deduct_calls, 0)
+        self.assertEqual(db.refund_calls, 0)
         self.assertEqual(db.balance, 10)
         self.assertEqual(ExplodingVerifier.closed, 1)
 
@@ -201,13 +202,13 @@ class StandardVerificationTests(unittest.TestCase):
         self.assertEqual(db.deduct_calls, 0)
         self.assertTrue(any("Invalid SheerID URL" in t for t in update.message.replies))
 
-    def test_insufficient_balance_is_rejected(self):
+    def test_zero_balance_is_allowed_in_free_mode(self):
         update = FakeUpdate()
         db = FakeDB(balance=0)
         self._run(FakeVerifier, db, update, FakeContext([URL]))
 
         self.assertEqual(db.deduct_calls, 0)
-        self.assertTrue(any("Insufficient credits" in t for t in update.message.replies))
+        self.assertEqual(len(db.verification_records), 1)
 
     def test_missing_args_shows_usage(self):
         update = FakeUpdate()
@@ -289,7 +290,7 @@ class LinkPrecheckTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(db.deduct_calls, 1)
+        self.assertEqual(db.deduct_calls, 0)
         self.assertEqual(SilentVerifier.created, 1)
 
 
@@ -312,7 +313,7 @@ class StepFailureMessageTests(unittest.TestCase):
 
         self.assertIn("fraud rules refused", text)
         self.assertIn("offer page", text)
-        self.assertIn("Refunded", text)
+        self.assertIn("no credits were charged", text)
         self.assertNotIn("\u0627\u0644\u0631\u0627\u0628\u0637", text)  # English only
         self.assertNotIn("has closed that verification", text)
         # No status block, no advice list: one message the user can read.

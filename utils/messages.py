@@ -2,7 +2,7 @@
 import random
 from typing import Sequence
 
-from config import CHANNEL_URL, HELP_NOTION_URL, INVITE_REWARD, REGISTER_REWARD, VERIFY_COST, CHECKIN_REWARD
+from config import CHANNEL_URL, HELP_NOTION_URL
 
 
 def pick(options: Sequence[str]) -> str:
@@ -15,22 +15,19 @@ def get_welcome_message(full_name: str, invited_by: bool = False) -> str:
     msg = (
         f"🎉 Welcome, {full_name}!\n"
         "━━━━━━━━━━━━━━\n"
-        f"✅ Account ready — {REGISTER_REWARD} credit(s) added.\n"
+        "✅ Account ready — all verification features are 100% FREE & unlimited!\n"
     )
     if invited_by:
         msg += (
             "🎁 You joined via an invite link — "
-            f"your referrer received {INVITE_REWARD} credit(s).\n"
+            "welcome aboard!\n"
         )
 
     msg += (
-        "\n🚀 Quick start\n"
+        "\n🚀 Tap any button below to start without typing!\n"
+        "• /menu — open the button menu anytime\n"
         "• /about — what this bot does\n"
-        "• /balance — credits left\n"
         "• /help — every command\n"
-        "\n💳 Earn more credits\n"
-        "• /qd — daily check-in\n"
-        "• /invite — invite friends\n"
         f"\n📣 Channel: {CHANNEL_URL}"
     )
     return msg
@@ -39,24 +36,21 @@ def get_welcome_message(full_name: str, invited_by: bool = False) -> str:
 def get_about_message() -> str:
     """Build the /about message."""
     return (
-        "🤖 SheerID Verification Bot\n"
+        "🤖 SheerID Verification Bot (Free Edition)\n"
         "━━━━━━━━━━━━━━\n"
         "Automated SheerID checks for students, teachers and military.\n"
         "\n"
         "🎓 Platforms\n"
-        "• Gemini One Pro — /verify\n"
-        "• ChatGPT Teacher K12 — /verify2\n"
-        "• Spotify Student — /verify3\n"
+        "• Gemini One Pro — /verify (FREE)\n"
+        "• ChatGPT Teacher K12 — /verify2 (FREE)\n"
+        "• Spotify Student — /verify3 (FREE)\n"
         "• Bolt.new Teacher — /verify4 (closed)\n"
-        "• YouTube Student Premium — /verify5\n"
-        "• ChatGPT Military — /verify6\n"
-        "• Gemini One Pro with your own email — /verify7\n"
+        "• YouTube Student Premium — /verify5 (FREE)\n"
+        "• ChatGPT Military — /verify6 (FREE)\n"
+        "• Gemini One Pro with your own email — /verify7 (FREE)\n"
         "\n"
-        "💳 Credits\n"
-        f"• Sign up: +{REGISTER_REWARD}\n"
-        f"• Daily check-in: +{CHECKIN_REWARD}\n"
-        f"• Referral: +{INVITE_REWARD} per friend\n"
-        "• /use <key> to redeem, /buy to purchase\n"
+        "🎉 Pricing\n"
+        "• 100% FREE — unlimited verifications, no credits or payment required.\n"
         f"\n📣 Channel: {CHANNEL_URL}"
         "\n\n📖 /help lists every command."
     )
@@ -68,23 +62,24 @@ def get_help_message(is_admin: bool = False) -> str:
         "📖 SheerID Verification Bot — Help\n"
         "━━━━━━━━━━━━━━\n"
         "👤 ACCOUNT\n"
-        "/start — create your account\n"
+        "/start — create your account & enable buttons\n"
+        "/menu — open interactive button menu\n"
         "/about — what this bot does\n"
-        "/balance — credits left\n"
+        "/balance — account status (free & unlimited)\n"
         "/history — your recent runs\n"
-        f"/qd — daily check-in (+{CHECKIN_REWARD})\n"
-        f"/invite — referral link (+{INVITE_REWARD} per friend)\n"
-        "/use <key> — redeem a code\n"
-        "/buy [package] — credit packages\n"
-        "/orders — your payment orders\n"
+        "/qd — daily check-in (optional; all features are free)\n"
+        "/invite — share your invite link\n"
+        "/use <key> — redeem a code (optional)\n"
+        "/buy — pricing info (100% free)\n"
+        "/orders — your order history\n"
         "\n🎓 VERIFICATIONS\n"
-        f"/verify <url> — Gemini One Pro (-{VERIFY_COST})\n"
-        f"/verify2 <url> — ChatGPT Teacher K12 (-{VERIFY_COST})\n"
-        f"/verify3 <url> — Spotify Student (-{VERIFY_COST})\n"
+        "/verify <url> — Gemini One Pro (FREE)\n"
+        "/verify2 <url> — ChatGPT Teacher K12 (FREE)\n"
+        "/verify3 <url> — Spotify Student (FREE)\n"
         "/verify4 <url> — Bolt.new Teacher (closed)\n"
-        f"/verify5 <url> — YouTube Student Premium (-{VERIFY_COST})\n"
-        f"/verify6 <url> — ChatGPT Military (-{VERIFY_COST})\n"
-        "/verify7 <url> — Gemini One Pro with your own email (-2);\n"
+        "/verify5 <url> — YouTube Student Premium (FREE)\n"
+        "/verify6 <url> — ChatGPT Military (FREE)\n"
+        "/verify7 <url> — Gemini One Pro with your own email (FREE);\n"
         "   the bot asks for the name, the address and the SheerID code\n"
         "\n🔧 TOOLS\n"
         "/getV4Code <id> — Bolt.new verification code\n"
@@ -121,17 +116,11 @@ def get_help_message(is_admin: bool = False) -> str:
 
 
 def get_insufficient_balance_message(current_balance: int) -> str:
-    """Build the insufficient credits message."""
+    """Build the free-access notice (no credits required)."""
     return (
-        "💳 Insufficient credits\n"
+        "🎉 Free Mode Active\n"
         "━━━━━━━━━━━━━━\n"
-        f"Need: {VERIFY_COST}   Balance: {current_balance}\n"
-        "\n➕ Get more\n"
-        "• /qd — daily check-in\n"
-        "• /invite — invite friends\n"
-        "• /use <key> — redeem a code\n"
-        "• /buy — credit packages\n"
-        "\nNo credit was taken."
+        "All verification features are 100% free — no credits are required."
     )
 
 

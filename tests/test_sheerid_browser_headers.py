@@ -132,6 +132,20 @@ class BrowserProxyTests(unittest.TestCase):
 
         self.assertEqual(browser.proxy, "http://1.2.3.4:8000")
 
+    def test_resolve_headless_honors_env_and_linux_container_display(self):
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"SHEERID_HEADLESS": "1"}):
+            self.assertTrue(sheerid_browser.resolve_headless(False))
+        with mock.patch.dict(os.environ, {"SHEERID_HEADLESS": "0"}):
+            self.assertFalse(sheerid_browser.resolve_headless(True))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(sheerid_browser.sys, "platform", "linux"):
+                self.assertTrue(sheerid_browser.resolve_headless(False))
+            with mock.patch.dict(os.environ, {"DISPLAY": ":0"}):
+                with mock.patch.object(sheerid_browser.sys, "platform", "linux"):
+                    self.assertFalse(sheerid_browser.resolve_headless(False))
+
 
 if __name__ == "__main__":
     unittest.main()

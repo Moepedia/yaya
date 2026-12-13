@@ -174,34 +174,27 @@ class BuyCommandTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True):
             asyncio.run(buy_command(update, context, db))
 
-    def test_lists_packages_without_argument(self):
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext([]), FakeDB())
-        text = update.message.replies[0]
-        self.assertIn("/buy starter", text)
-        self.assertIn("USD 1.00", text)
-
-    def test_unknown_package_shows_error_and_list(self):
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["nope"]), FakeDB())
-        text = update.message.replies[0]
-        self.assertIn("Unknown package", text)
-        self.assertIn("/buy starter", text)
-
-    def test_buy_creates_pending_order_with_instructions(self):
+    def test_buy_informs_users_bot_is_free(self):
         db = FakeDB()
         update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db)
-
-        self.assertEqual(
-            db.created,
-            [(100, "starter", 5, 100, "USD", "manual", None)],
-        )
+        self.run_buy(update, FakeContext([]), db)
         text = update.message.replies[0]
-        self.assertIn("PAY-NEW123456", text)
-        self.assertIn("USD 1.00", text)
-        self.assertIn("IBAN XX00 1234", text)
-        self.assertIn("/orders", text)
+        self.assertIn("100% FREE", text)
+        self.assertEqual(db.created, [])
+        self.assertEqual(update.message.invoices, [])
+
+    def test_buy_with_package_does_not_create_order_or_invoice(self):
+        db = FakeDB()
+        update = FakeUpdate()
+        self.run_buy(
+            update,
+            FakeContext(["starter"]),
+            db,
+            env={"PAYMENT_PROVIDER": "telegram", "TELEGRAM_PAYMENT_TOKEN": "tok-123"},
+        )
+        self.assertEqual(db.created, [])
+        self.assertEqual(update.message.invoices, [])
+        self.assertIn("100% FREE", update.message.replies[0])
 
     def test_registration_is_required(self):
         update = FakeUpdate()
@@ -212,48 +205,6 @@ class BuyCommandTests(unittest.TestCase):
         update = FakeUpdate()
         self.run_buy(update, FakeContext(["starter"]), FakeDB(blocked={100}))
         self.assertIn("blocked", update.message.replies[0])
-
-    def test_disabled_provider_stops_the_flow(self):
-        db = FakeDB()
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db, env={"PAYMENT_PROVIDER": "disabled"})
-        self.assertIn("disabled", update.message.replies[0])
-        self.assertEqual(db.created, [])
-
-    def test_telegram_provider_sends_invoice(self):
-        db = FakeDB()
-        update = FakeUpdate()
-        self.run_buy(
-            update,
-            FakeContext(["starter"]),
-            db,
-            env={"PAYMENT_PROVIDER": "telegram", "TELEGRAM_PAYMENT_TOKEN": "tok-123"},
-        )
-        self.assertEqual(len(update.message.invoices), 1)
-        invoice = update.message.invoices[0]
-        self.assertEqual(invoice["payload"], "PAY-NEW123456")
-        self.assertEqual(invoice["provider_token"], "tok-123")
-        self.assertEqual(invoice["currency"], "USD")
-        self.assertEqual(invoice["prices"][0].amount, 100)
-
-    def test_failed_invoice_cancels_the_order(self):
-        db = FakeDB()
-        update = FakeUpdate(message=FakeInvoiceMessage())
-        self.run_buy(
-            update,
-            FakeContext(["starter"]),
-            db,
-            env={"PAYMENT_PROVIDER": "telegram", "TELEGRAM_PAYMENT_TOKEN": "tok-123"},
-        )
-        self.assertEqual(db.cancel_calls, ["PAY-NEW123456"])
-        self.assertIn("cancelled", update.message.replies[0])
-
-    def test_order_creation_failure_is_reported(self):
-        db = FakeDB()
-        db.create_result = None
-        update = FakeUpdate()
-        self.run_buy(update, FakeContext(["starter"]), db)
-        self.assertIn("Could not create", update.message.replies[0])
 
 
 class OrdersCommandTests(unittest.TestCase):
@@ -306,10 +257,11 @@ class PreCheckoutTests(unittest.TestCase):
         db.orders["PAY-ABC"] = order
         return db
 
-    def test_matching_order_is_accepted(self):
+    def test_precheckout_always_refused_in_free_mode(self):
         query = FakePreCheckoutQuery()
         self.run_precheckout(self.make_update(query), self.make_db_with_order())
-        self.assertEqual(query.answers, [(True, None)])
+        self.assertFalse(query.answers[0][0])
+        self.assertIn("free", query.answers[0][1].lower())
 
     def test_unknown_order_is_refused(self):
         query = FakePreCheckoutQuery(payload="PAY-XXX")

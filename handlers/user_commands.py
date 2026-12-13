@@ -2,10 +2,10 @@
 import logging
 from typing import Optional
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import Update
 from telegram.ext import ContextTypes
 
-from config import ADMIN_USER_ID, CHECKIN_REWARD, INVITE_REWARD
+from config import ADMIN_USER_ID, CHECKIN_REWARD
 from database_mysql import Database
 from utils.checks import reject_group_command
 from utils.messages import (
@@ -17,11 +17,14 @@ from utils.messages import (
 logger = logging.getLogger(__name__)
 
 
-def _donate_keyboard() -> InlineKeyboardMarkup:
-    """Inline button that opens a chat with the admin for donations."""
-    return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("Donate", url="https://t.me/hleliofficiel")]]
-    )
+async def _reply_with_markup(message, text: str, reply_markup=None):
+    """Send reply_markup when supported, falling back cleanly for test fakes."""
+    if reply_markup is not None:
+        try:
+            return await message.reply_text(text, reply_markup=reply_markup)
+        except TypeError:
+            pass
+    return await message.reply_text(text)
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database):
@@ -29,21 +32,30 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: 
     if await reject_group_command(update):
         return
 
+    from handlers.menu_commands import main_menu_keyboard, persistent_reply_keyboard
+
     user = update.effective_user
     user_id = user.id
     username = user.username or ""
     full_name = user.full_name or ""
+    is_admin = user_id == ADMIN_USER_ID
 
     if db.user_exists(user_id):
         # Update profile info if changed
         if not db.update_user_profile(user_id, username, full_name):
             logger.warning("Failed to update profile for user %s", user_id)
 
-        await update.message.reply_text(
+        await _reply_with_markup(
+            update.message,
+            "⌨️ Quick menu buttons enabled below — tap 📋 Menu anytime.",
+            reply_markup=persistent_reply_keyboard(),
+        )
+        await _reply_with_markup(
+            update.message,
             f"Welcome back, {full_name}!\n"
-            "Your account is already registered.\n"
-            "Send /help to see available commands.",
-            reply_markup=_donate_keyboard(),
+            "Your account is already registered — all features are 100% free & unlimited.\n"
+            "Tap a button below to start without typing:",
+            reply_markup=main_menu_keyboard(is_admin=is_admin),
         )
         return
 
@@ -61,7 +73,16 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: 
 
     if db.create_user(user_id, username, full_name, invited_by):
         welcome_msg = get_welcome_message(full_name, bool(invited_by))
-        await update.message.reply_text(welcome_msg, reply_markup=_donate_keyboard())
+        await _reply_with_markup(
+            update.message,
+            "⌨️ Quick menu buttons enabled below — tap 📋 Menu anytime.",
+            reply_markup=persistent_reply_keyboard(),
+        )
+        await _reply_with_markup(
+            update.message,
+            welcome_msg,
+            reply_markup=main_menu_keyboard(is_admin=is_admin),
+        )
     else:
         await update.message.reply_text("Registration failed. Please try again later.")
 
@@ -71,7 +92,13 @@ async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: 
     if await reject_group_command(update):
         return
 
-    await update.message.reply_text(get_about_message())
+    from handlers.menu_commands import back_to_menu_keyboard
+
+    await _reply_with_markup(
+        update.message,
+        get_about_message(),
+        reply_markup=back_to_menu_keyboard(),
+    )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database):
@@ -79,10 +106,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: D
     if await reject_group_command(update):
         return
 
+    from handlers.menu_commands import main_menu_keyboard
+
     user_id = update.effective_user.id
     is_admin = user_id == ADMIN_USER_ID
-    await update.message.reply_text(
-        get_help_message(is_admin), reply_markup=_donate_keyboard()
+    await _reply_with_markup(
+        update.message,
+        get_help_message(is_admin),
+        reply_markup=main_menu_keyboard(is_admin=is_admin),
     )
 
 
@@ -102,8 +133,13 @@ async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         await update.message.reply_text("Please register first using /start.")
         return
 
-    await update.message.reply_text(
-        f"💰 Credit Balance\n\nCurrent balance: {user['balance']} credit(s)"
+    from handlers.menu_commands import back_to_menu_keyboard
+
+    await _reply_with_markup(
+        update.message,
+        "🎉 Account Status: 100% FREE (Unlimited)\n\n"
+        "All verification features are completely free — no credits are required or deducted.",
+        reply_markup=back_to_menu_keyboard(),
     )
 
 
@@ -124,11 +160,9 @@ async def checkin_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         return
 
     if db.checkin(user_id):
-        user = db.get_user(user_id)
         await update.message.reply_text(
-            f"✅ Check-in successful!\n"
-            f"Credits earned: +{CHECKIN_REWARD}\n"
-            f"Current balance: {user['balance']} credit(s)"
+            f"✅ Check-in successful! (+{CHECKIN_REWARD} bonus)\n"
+            "ℹ️ All verifications are already 100% free and unlimited — no credits needed."
         )
     else:
         await update.message.reply_text("❌ You have already checked in today. Please come back tomorrow.")
@@ -154,7 +188,7 @@ async def invite_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db:
 
     await update.message.reply_text(
         f"🎁 Your personal invite link:\n{invite_link}\n\n"
-        f"You will receive {INVITE_REWARD} credit(s) for each successful registration."
+        "Share this bot with friends — all verification features are 100% free and unlimited!"
     )
 
 
@@ -173,34 +207,10 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         await update.message.reply_text("Please register first using /start.")
         return
 
-    records = db.get_user_verifications(user_id) or []
-    if not records:
-        await update.message.reply_text(
-            "📭 No verifications yet.\n"
-            "Use /verify, /verify2, /verify3, /verify4, /verify5 or /verify6 to start one."
-        )
-        return
+    from handlers.menu_commands import _build_history_view
 
-    status_icons = {
-        "success": "✅",
-        "pending": "⏳",
-        "failed": "❌",
-    }
-
-    lines = ["🧾 Your recent verifications", ""]
-    for record in records[:10]:
-        icon = status_icons.get(record.get("status"), "•")
-        created = record.get("created_at") or ""
-        vtype = record.get("verification_type") or "unknown"
-        vid = record.get("verification_id") or ""
-        lines.append(
-            f"{icon} {created} - {vtype} [{record.get('status', 'unknown')}]\n"
-            f"   id: {vid}"
-        )
-
-    lines.append("")
-    lines.append("Use /check <verification_id> to query the live status.")
-    await update.message.reply_text("\n".join(lines))
+    text, markup = _build_history_view(db, user_id)
+    await _reply_with_markup(update.message, text, reply_markup=markup)
 
 
 async def use_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database):
@@ -236,9 +246,8 @@ async def use_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Da
     elif result == -3:
         await update.message.reply_text("You have already redeemed this key.")
     else:
-        user = db.get_user(user_id)
         await update.message.reply_text(
             f"✅ Key redeemed successfully!\n"
             f"Credits added: {result}\n"
-            f"Current balance: {user['balance']}"
+            "ℹ️ Note: all verification features are already 100% free and unlimited."
         )

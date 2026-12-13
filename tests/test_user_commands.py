@@ -3,7 +3,9 @@ import asyncio
 import unittest
 
 from handlers.user_commands import (
+    balance_command,
     checkin_command,
+    help_command,
     history_command,
     start_command,
     use_command,
@@ -223,6 +225,26 @@ class HistoryCommandTests(unittest.TestCase):
         db = FakeDB()
         asyncio.run(history_command(update, FakeContext([]), db))
         self.assertTrue(any("/start" in t for t in update.message.replies))
+
+
+class FreeModeUserTests(unittest.TestCase):
+    def test_balance_reports_free_unlimited(self):
+        update = FakeUpdate()
+        db = FakeDB(exists_ids={100}, balance=0)
+        asyncio.run(balance_command(update, FakeContext([]), db))
+        text = update.message.replies[0]
+        self.assertIn("FREE", text)
+        self.assertIn("Unlimited", text)
+
+    def test_start_and_help_show_menu_buttons_and_no_donate_button(self):
+        update = FakeUpdate()
+        db = FakeDB(exists_ids={100})
+        asyncio.run(start_command(update, FakeContext([]), db))
+        self.assertIsNotNone(update.message.last_reply_markup)
+        self.assertNotIn("Donate", repr(update.message.last_reply_markup))
+        asyncio.run(help_command(update, FakeContext([]), db))
+        self.assertIsNotNone(update.message.last_reply_markup)
+        self.assertNotIn("Donate", repr(update.message.last_reply_markup))
 
 
 if __name__ == "__main__":

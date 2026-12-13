@@ -118,12 +118,27 @@ class MySQLDatabase:
             except ValueError:
                 pool_max_size = 20
             pool_max_size = max(2, pool_max_size)
+        host = os.getenv("MYSQL_HOST") or os.getenv("MYSQLHOST") or "localhost"
+        raw_port = os.getenv("MYSQL_PORT") or os.getenv("MYSQLPORT") or "3306"
+        try:
+            port = int(raw_port)
+        except (TypeError, ValueError):
+            port = 3306
+        user = os.getenv("MYSQL_USER") or os.getenv("MYSQLUSER") or "exabot_user"
+        password = (
+            os.getenv("MYSQL_PASSWORD")
+            if os.getenv("MYSQL_PASSWORD") is not None
+            else (os.getenv("MYSQLPASSWORD") or "")
+        )
+        database = (
+            os.getenv("MYSQL_DATABASE") or os.getenv("MYSQLDATABASE") or "exabot_verify"
+        )
         self.config = {
-            "host": os.getenv("MYSQL_HOST", "localhost"),
-            "port": int(os.getenv("MYSQL_PORT", 3306)),
-            "user": os.getenv("MYSQL_USER", "exabot_user"),
-            "password": os.getenv("MYSQL_PASSWORD", ""),
-            "database": os.getenv("MYSQL_DATABASE", "exabot_verify"),
+            "host": host,
+            "port": port,
+            "user": user,
+            "password": password,
+            "database": database,
             "charset": "utf8mb4",
             "autocommit": False,
             "connect_timeout": 10,

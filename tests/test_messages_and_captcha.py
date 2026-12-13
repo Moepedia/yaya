@@ -41,8 +41,8 @@ class MessageTests(unittest.TestCase):
 
     def test_insufficient_balance_message(self):
         msg = messages.get_insufficient_balance_message(0)
-        self.assertIn("Insufficient credits", msg)
-        self.assertIn("/qd", msg)
+        self.assertIn("Free Mode", msg)
+        self.assertIn("100% free", msg)
 
     def test_verify_usage_message_mentions_command_and_captcha(self):
         msg = messages.get_verify_usage_message("/verify3", "Spotify Student")

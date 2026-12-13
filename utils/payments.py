@@ -131,10 +131,10 @@ def normalize_provider(value: Optional[str]) -> str:
 
 
 def get_provider() -> str:
-    """Return the configured payment provider."""
+    """Return the configured payment provider (disabled by default in free mode)."""
     raw = os.getenv("PAYMENT_PROVIDER")
     if raw is None:
-        return PROVIDER_MANUAL
+        return PROVIDER_DISABLED
     return normalize_provider(raw)
 
 

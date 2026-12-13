@@ -104,7 +104,7 @@ async def _notify_admin(context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
 
 
 async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database):
-    """Handle /buy - list credit packages or start a payment for one."""
+    """Handle /buy - inform users that all bot features are 100% free."""
     if await reject_group_command(update):
         return
 
@@ -118,97 +118,13 @@ async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Da
         await update.message.reply_text("Please register first using /start.")
         return
 
-    provider = payments.get_provider()
-    if provider == payments.PROVIDER_DISABLED:
-        await update.message.reply_text(
-            "Purchasing credits is currently disabled. Please contact the administrator."
-        )
-        return
-
-    if not context.args:
-        await update.message.reply_text(payments.describe_packages(db=db, provider=provider))
-        return
-
-    package = payments.get_package(context.args[0], db=db)
-    if not package:
-        await update.message.reply_text(
-            f"Unknown package '{context.args[0]}'.\n\n"
-            f"{payments.describe_packages(db=db, provider=provider)}"
-        )
-        return
-
-    if not payments.is_payment_ready(provider):
-        await update.message.reply_text(
-            "Telegram Payments is not configured on this bot yet "
-            "(the provider token is missing), so credits cannot be bought right now.\n"
-            "Please contact the administrator."
-        )
-        return
-
-    amount, currency = payments.get_order_amount(package, provider)
-    order_id = db.create_payment_order(
-        user_id,
-        package["id"],
-        package["credits"],
-        amount,
-        currency,
-        provider,
-    )
-    if not order_id:
-        await update.message.reply_text(
-            "Could not create the payment order. Please try again later."
-        )
-        return
-
-    if provider in payments.INVOICE_PROVIDERS:
-        try:
-            await update.message.reply_invoice(
-                **payments.build_invoice_kwargs(package, order_id, provider)
-            )
-        except Exception as e:
-            logger.error("Failed to send invoice for order %s: %s", order_id, e)
-            db.cancel_payment_order(order_id)
-            await update.message.reply_text(
-                "Could not create the payment invoice. The order was cancelled, "
-                "please try again later."
-            )
-            return
-
-        if provider == payments.PROVIDER_STARS:
-            note = (
-                f"⭐ Telegram Stars invoice sent for order {order_id}.\n"
-                f"{package['credits']} credit(s) - "
-                f"{payments.format_price(amount, currency)}.\n"
-                "The credits are added automatically as soon as Telegram confirms the payment.\n"
-                "Track your orders with /orders."
-            )
-        else:
-            note = (
-                f"🧾 Invoice sent for order {order_id}.\n"
-                f"{package['credits']} credit(s) - "
-                f"{payments.format_price(amount, currency)}.\n"
-                "The credits are added automatically as soon as the payment succeeds.\n"
-                "Track your orders with /orders."
-            )
-        try:
-            await update.message.reply_text(note)
-        except Exception as e:  # the invoice is already sent - never fail because of this
-            logger.warning("Could not send the order note for %s: %s", order_id, e)
-        return
-
-    # Manual provider: show the payment details and the order id
-    instructions = payments.get_payment_instructions()
     await update.message.reply_text(
-        f"🧾 Payment order created\n\n"
-        f"Order: {order_id}\n"
-        f"Package: {package['name']}\n"
-        f"Credits: {package['credits']}\n"
-        f"Amount: {payments.format_price(amount, currency)}\n\n"
-        f"{instructions or 'Payment instructions: contact the administrator.'}\n\n"
-        f"Send the order id ({order_id}) with your payment. The credits are added "
-        "as soon as the payment is confirmed.\n"
-        "Track your orders with /orders."
+        "🎉 All features in this bot are 100% FREE!\n\n"
+        "You do not need to buy credits or make any payments.\n"
+        "Every verification command (/verify, /verify2, /verify3, /verify5, /verify6, /verify7) "
+        "is free and unlimited."
     )
+    return
 
 
 async def orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database):
@@ -229,7 +145,7 @@ async def orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db:
     orders = db.get_user_payment_orders(user_id, limit=10) or []
     if not orders:
         await update.message.reply_text(
-            "📭 No payment orders yet.\nBuy credits with /buy <package>."
+            "📭 No payment orders — all features in this bot are 100% free! Use /help to get started."
         )
         return
 
@@ -241,85 +157,16 @@ async def orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db:
 async def precheckout_callback(
     update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database
 ):
-    """Validate a Telegram pre-checkout query before any money or Stars move.
-
-    Telegram requires an answer within 10 seconds; anything unexpected is
-    answered with ``ok=False`` so a malformed or stale invoice can never be
-    paid. The same validation covers Telegram Stars (``XTR``) and fiat
-    Telegram Payments.
-    """
+    """Refuse Telegram pre-checkout queries because all bot features are free."""
     query = update.pre_checkout_query
     if query is None:
         logger.warning("Pre-checkout update without a pre_checkout_query; ignoring")
         return
 
-    order_id = (query.invoice_payload or "").strip()
-    order = db.get_payment_order(order_id) if order_id else None
-
-    async def _refuse(reason: str, error_message: str) -> None:
-        logger.warning(
-            "Refused pre-checkout for order %s: %s", order_id or "<empty>", reason
-        )
-        await query.answer(ok=False, error_message=error_message)
-
-    if not order:
-        await _refuse("unknown order", "Unknown order. Please start again with /buy.")
-        return
-
-    payer_id = getattr(query.from_user, "id", None)
-    if payer_id is None or order.get("user_id") != payer_id:
-        await _refuse("order belongs to another user", "This order belongs to another user.")
-        return
-
-    if order.get("status") != payments.STATUS_PENDING:
-        await _refuse(
-            f"order is {order.get('status')}", "This order is no longer payable."
-        )
-        return
-
-    provider = str(order.get("provider") or "").strip().lower()
-    if provider not in payments.INVOICE_PROVIDERS:
-        await _refuse(
-            f"order provider is {provider!r}",
-            "This order cannot be paid inside Telegram. Please start again with /buy.",
-        )
-        return
-
-    order_currency = str(order.get("currency") or "").upper()
-    query_currency = str(query.currency or "").upper()
-
-    if provider == payments.PROVIDER_STARS and query_currency != payments.STARS_CURRENCY:
-        await _refuse(
-            f"Stars order paid in {query_currency!r}",
-            "This order must be paid with Telegram Stars. Please start again with /buy.",
-        )
-        return
-
-    if provider == payments.PROVIDER_TELEGRAM and query_currency == payments.STARS_CURRENCY:
-        await _refuse(
-            "fiat order paid in Telegram Stars",
-            "This order must be paid with the invoice currency. Please start again with /buy.",
-        )
-        return
-
-    if order_currency != query_currency or int(order.get("amount") or 0) != int(
-        query.total_amount or 0
-    ):
-        logger.warning(
-            "Pre-checkout amount mismatch for order %s: order=%s %s, query=%s %s",
-            order_id,
-            order.get("amount"),
-            order_currency,
-            query.total_amount,
-            query_currency,
-        )
-        await _refuse(
-            "amount or currency mismatch",
-            "The price has changed. Please start again with /buy.",
-        )
-        return
-
-    await query.answer(ok=True)
+    await query.answer(
+        ok=False,
+        error_message="All bot features are 100% free; payments are disabled.",
+    )
 
 
 async def successful_payment_handler(

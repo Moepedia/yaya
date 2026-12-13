@@ -155,5 +155,27 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cursor.executed, [])
 
 
+class RailwayDatabaseEnvTests(unittest.TestCase):
+    def test_railway_mysql_env_vars_are_used_as_fallback(self):
+        import os
+        from unittest import mock
+
+        env = {
+            "MYSQLHOST": "mysql.railway.internal",
+            "MYSQLPORT": "3307",
+            "MYSQLUSER": "railway",
+            "MYSQLPASSWORD": "secret",
+            "MYSQLDATABASE": "railway_db",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(MySQLDatabase, "init_database", return_value=None):
+                db = MySQLDatabase(pool_max_size=2)
+        self.assertEqual(db.config["host"], "mysql.railway.internal")
+        self.assertEqual(db.config["port"], 3307)
+        self.assertEqual(db.config["user"], "railway")
+        self.assertEqual(db.config["password"], "secret")
+        self.assertEqual(db.config["database"], "railway_db")
+
+
 if __name__ == "__main__":
     unittest.main()

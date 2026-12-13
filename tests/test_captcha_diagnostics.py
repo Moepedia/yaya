@@ -439,7 +439,7 @@ class HandlerCaptchaOutcomeTests(unittest.TestCase):
                 self.assertEqual(result["rejection_details"]["http_status"], 400)
         self.assertEqual(len(solver._http_client.calls), 2)  # one task, one poll total
 
-    def test_sheerid_rejection_is_reported_as_failure_and_refunded(self):
+    def test_sheerid_rejection_is_reported_as_failure_without_charging(self):
         import asyncio
         from handlers import verify_commands
 
@@ -545,7 +545,7 @@ class HandlerCaptchaOutcomeTests(unittest.TestCase):
                 RejectedVerifier.parse_verification_id,
             )
         )
-        self.assertEqual(db.refunds, 1)
+        self.assertEqual(db.refunds, 0)
         self.assertEqual(db.balance, 10)
         self.assertEqual(db.records[0][3], "failed")
         message = update.message.edits[-1]

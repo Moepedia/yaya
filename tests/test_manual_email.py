@@ -318,7 +318,7 @@ class Verify7CommandTests(unittest.TestCase):
         self.assertNotIn("code", AutoVerifier.seen)
         self.assertIn("temporary inbox", context.bot.sent[0])
 
-    def test_a_missing_bot_mailbox_refunds(self):
+    def test_a_missing_bot_mailbox_does_not_charge(self):
         db = FakeDB()
         with mock.patch.object(manual, "OneVerifier", FakeVerifier):
             with mock.patch.object(manual.temp_email, "create_inbox", return_value=None):
@@ -338,7 +338,8 @@ class Verify7CommandTests(unittest.TestCase):
                 )
 
         self.assertEqual(db.balance, 10)
-        self.assertEqual(db.refund_calls, 1)
+        self.assertEqual(db.deduct_calls, 0)
+        self.assertEqual(db.refund_calls, 0)
 
     def test_the_limit_of_open_code_questions_is_respected(self):
         other = 200
@@ -352,11 +353,12 @@ class Verify7CommandTests(unittest.TestCase):
         self.assertEqual(db.deduct_calls, 0)
         self.assertIn("limit", update.message.replies[0])
 
-    def test_low_balance_is_refused(self):
-        db = FakeDB(balance=1)
+    def test_zero_balance_is_allowed_in_free_mode(self):
+        db = FakeDB(balance=0)
         asyncio.run(manual.verify7_command(FakeUpdate(), FakeContext([URL]), db))
 
         self.assertEqual(db.deduct_calls, 0)
+        self.assertIn(100, manual._sessions)
 
 
 class RunTests(unittest.TestCase):
@@ -372,7 +374,7 @@ class RunTests(unittest.TestCase):
     def _session(self):
         return {"url": URL, "verification_id": "cafe1234", "chat_id": 555, "awaiting": None}
 
-    def test_success_takes_two_credits(self):
+    def test_success_is_free(self):
         db = FakeDB()
         with mock.patch.object(manual, "OneVerifier", FakeVerifier):
             asyncio.run(
@@ -385,12 +387,13 @@ class RunTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(db.balance, 8)
+        self.assertEqual(db.balance, 10)
+        self.assertEqual(db.deduct_calls, 0)
         self.assertEqual(db.refund_calls, 0)
         self.assertEqual(db.verification_records[0]["type"], "gemini_one_pro")
         self.assertEqual(FakeVerifier.seen["email"], "a@b.edu.pl")
 
-    def test_failure_refunds(self):
+    def test_failure_does_not_charge(self):
         class Failing(FakeVerifier):
             result = {
                 "success": False,
@@ -418,7 +421,8 @@ class RunTests(unittest.TestCase):
             )
 
         self.assertEqual(db.balance, 10)
-        self.assertEqual(db.refund_calls, 1)
+        self.assertEqual(db.deduct_calls, 0)
+        self.assertEqual(db.refund_calls, 0)
 
     def test_the_user_code_reaches_the_verifier(self):
         class CodeVerifier(FakeVerifier):
@@ -452,7 +456,7 @@ class RunTests(unittest.TestCase):
             asyncio.run(scenario())
 
         self.assertEqual(CodeVerifier.seen["code"], "123456")
-        self.assertEqual(db.balance, 8)
+        self.assertEqual(db.balance, 10)
         self.assertIn("a@b.edu.pl", context.bot.sent[0])
         self.assertIn("a@b.edu.pl", context.bot.sent[1])
         self.assertIn("SheerID sent its code", context.bot.sent[1])
@@ -568,7 +572,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(registered, ["code"])
         self.assertEqual(CodeVerifier.seen["code"], "185382")
         self.assertNotIn(100, manual._sessions)
-        self.assertEqual(db.balance, 8)
+        self.assertEqual(db.balance, 10)
 
 
 class DetailsReplyTests(unittest.TestCase):

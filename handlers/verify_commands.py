@@ -13,7 +13,6 @@ from telegram.error import RetryAfter, TelegramError
 from telegram.ext import ContextTypes
 
 from Boltnew.sheerid_verifier import SheerIDVerifier as BoltnewVerifier
-from config import VERIFY_COST
 from database_mysql import Database
 from k12.sheerid_verifier import SheerIDVerifier as K12Verifier
 from military.sheerid_verifier import SheerIDVerifier as MilitaryVerifier
@@ -24,7 +23,6 @@ from utils.verification_progress import run_with_progress
 from utils.checks import reject_group_command
 from utils.sheerid_base import BaseSheerIDVerifier
 from utils.messages import (
-    get_insufficient_balance_message,
     get_verify_usage_message,
     pick,
 )
@@ -136,11 +134,8 @@ def _short_reason(text: object, limit: int = 220) -> str:
 
 def _queue_notice(manual_token) -> str:
     if manual_token:
-        return "Queued. Using the supplied token; no solver task will be purchased."
-    return (
-        "Queued. If a solver task is requested, the provider may charge even if "
-        "SheerID rejects it. No automatic resubmission."
-    )
+        return "Queued. Using the supplied token; verification is free (0 credits)."
+    return "Queued. Verification is 100% free (0 credits); no automatic resubmission."
 
 
 async def _verify_with_progress(
@@ -205,7 +200,7 @@ def _captcha_failure_message(result: dict) -> str:
         f"❌ Submission failed: {reason}.\n"
         f"{note}\nNo automatic retry. The response does not explain why. "
         "Continue on the official verification page or contact program support.\n\n"
-        f"Refunded {VERIFY_COST} bot credit(s); this does not refund any solver fee."
+        "🎉 Free mode: no credits were charged."
     )
 
 
@@ -237,7 +232,7 @@ def _step_failure_message(result: dict) -> str:
             f"{RULE}\n"
             f"{_short_reason(result.get('message') or '')}\n"
             "🔁 No automatic retry was made.\n"
-            f"💳 Refunded {VERIFY_COST} bot credit(s) — solver fees are not refunded."
+            "🎉 Free mode: no credits were charged."
         )
     if "fraudRulesReject" in (details.get("error_ids") or []):
         # SheerID's risk rules refused the submission, so the link is dead and
@@ -255,7 +250,7 @@ def _step_failure_message(result: dict) -> str:
                 RULE,
                 "🔒 Cause: its fraud rules refused the submission (fraudRulesReject).",
                 "🧾 This link is finished. Do not send it again.",
-                f"💳 Refunded {VERIFY_COST} bot credit(s).",
+                "🎉 Free mode: no credits were charged.",
                 "",
                 pick(
                     (
@@ -294,7 +289,7 @@ def _step_failure_message(result: dict) -> str:
     lines += [
         "",
         "🔁 No automatic retry was made.",
-        f"💳 Refunded {VERIFY_COST} bot credit(s) — solver fees are not refunded.",
+        "🎉 Free mode: no credits were charged.",
     ]
     return "\n".join(lines)
 
@@ -340,11 +335,6 @@ async def _handle_standard_verification(
     if not user:
         await update.message.reply_text("Please register first using /start.")
         return
-    if user["balance"] < VERIFY_COST:
-        await update.message.reply_text(
-            get_insufficient_balance_message(user["balance"])
-        )
-        return
 
     verification_id = parse_func(url)
     if not verification_id:
@@ -354,7 +344,6 @@ async def _handle_standard_verification(
     # One verifier (one HTTP client, one profile) is used for the pre-checks
     # and for the whole verification, so the identity never changes between them.
     verifier = verifier_class(verification_id)
-    charged = {"value": False}
 
     def work():
         # Read the program settings first: the program named in the user's link
@@ -384,9 +373,6 @@ async def _handle_standard_verification(
             raise RuntimeError(f"SHEERID_PROBLEM::{problem}")
         checked_step = verifier.check_step()
         verifier._expected_step = checked_step
-        if not db.deduct_balance(user_id, VERIFY_COST):
-            raise RuntimeError("DEDUCT_FAILED")
-        charged["value"] = True
         return verifier.verify(captcha_token=captcha_token)
 
     try:
@@ -417,18 +403,12 @@ async def _handle_standard_verification(
                 text = str(exc)
                 if text.startswith("BROWSER_UNAVAILABLE::"):
                     await update.message.reply_text(
-                        f"Browser unavailable: {text[len('BROWSER_UNAVAILABLE::'):]}", 
+                        f"Browser unavailable: {text[len('BROWSER_UNAVAILABLE::'):]}",
                     )
                     return
                 if text.startswith("SHEERID_PROBLEM::"):
                     await update.message.reply_text(
                         text[len("SHEERID_PROBLEM::"):],
-                    )
-                    return
-                if text == "DEDUCT_FAILED":
-                    await _safe_edit_text(
-                        processing_msg,
-                        "Failed to deduct credits. Please try again later.",
                     )
                     return
                 raise
@@ -445,7 +425,6 @@ async def _handle_standard_verification(
         if result["success"]:
             await _safe_edit_text(processing_msg, _submission_message(result, service_name))
         else:
-            db.add_balance(user_id, VERIFY_COST)
             error_msg = result.get("message", "Unknown error")
             if _captcha_problem(result):
                 await _safe_edit_text(
@@ -463,26 +442,24 @@ async def _handle_standard_verification(
                     f"❌ {service_name}: verification failed\n"
                     f"Verification ID: {verification_id}\n"
                     f"Reason: {_short_reason(error_msg)}\n\n"
-                    f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+                    "🎉 Free mode: no credits were charged.",
                 )
     except Exception as e:
         logger.error("%s verification error: %s", service_name, e)
-        if charged["value"]:
-            db.add_balance(user_id, VERIFY_COST)
         if 'processing_msg' in locals() and processing_msg is not None:
             await _safe_edit_text(
                 processing_msg,
                 f"❌ {service_name}: verification stopped before it finished\n"
                 f"Verification ID: {verification_id}\n"
                 f"Reason: {_short_reason(e)}\n\n"
-                f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+                "🎉 Free mode: no credits were charged.",
             )
         else:
             await update.message.reply_text(
                 f"❌ {service_name}: verification stopped before it finished\n"
                 f"Verification ID: {verification_id}\n"
                 f"Reason: {_short_reason(e)}\n\n"
-                f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+                "🎉 Free mode: no credits were charged.",
             )
     finally:
         try:
@@ -522,7 +499,7 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         await update.message.reply_text(
             f"⛔ {platform.name} is closed.\n"
             f"{platform.closed_note or 'The offer is no longer available.'}\n"
-            "No credit was taken."
+            "No credits were charged."
         )
         return
 
@@ -548,11 +525,6 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
     if not user:
         await update.message.reply_text("Please register first using /start.")
         return
-    if user["balance"] < VERIFY_COST:
-        await update.message.reply_text(
-            get_insufficient_balance_message(user["balance"])
-        )
-        return
 
     external_user_id = BoltnewVerifier.parse_external_user_id(url)
     verification_id = BoltnewVerifier.parse_verification_id(url)
@@ -561,13 +533,9 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         await update.message.reply_text("Invalid SheerID URL. Please check and try again.")
         return
 
-    if not db.deduct_balance(user_id, VERIFY_COST):
-        await update.message.reply_text("Failed to deduct credits. Please try again later.")
-        return
-
     processing_msg = await update.message.reply_text(
         f"🚀 Starting Bolt.new Teacher verification...\n"
-        f"Deducted {VERIFY_COST} credit(s)\n\n"
+        f"Cost: FREE (0 credits)\n\n"
         f"{_queue_notice(captcha_token)}"
     )
 
@@ -581,7 +549,6 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
                 )
 
         if not result.get("success"):
-            db.add_balance(user_id, VERIFY_COST)
             error_msg = result.get("message", "Unknown error")
             if _captcha_problem(result):
                 await _safe_edit_text(
@@ -599,17 +566,16 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
                     f"❌ Bolt.new Teacher: document submission failed\n"
                     f"Verification ID: {verification_id or 'unknown'}\n"
                     f"Reason: {_short_reason(error_msg)}\n\n"
-                    f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+                    "🎉 Free mode: no credits were charged.",
                 )
             return
 
         vid = result.get("verification_id", "")
         if not vid:
-            db.add_balance(user_id, VERIFY_COST)
             await _safe_edit_text(
                 processing_msg,
-                f"❌ Failed to obtain verification ID\n\n"
-                f"Refunded {VERIFY_COST} credit(s)",
+                "❌ Failed to obtain verification ID\n\n"
+                "🎉 Free mode: no credits were charged.",
             )
             return
 
@@ -653,7 +619,7 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
                 f"📋 Verification ID: `{vid}`\n\n"
                 f"💡 Check status later with:\n"
                 f"`/getV4Code {vid}`\n\n"
-                f"Note: Credits have already been consumed; checking status is free.",
+                f"Note: All verifications and status checks are 100% free.",
                 parse_mode="Markdown",
             )
 
@@ -668,13 +634,12 @@ async def verify4_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
 
     except Exception as e:
         logger.error("Bolt.new verification error: %s", e)
-        db.add_balance(user_id, VERIFY_COST)
         await _safe_edit_text(
             processing_msg,
             f"❌ Bolt.new Teacher: verification stopped before it finished\n"
             f"Verification ID: {verification_id or 'unknown'}\n"
             f"Reason: {_short_reason(e)}\n\n"
-            f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+            "🎉 Free mode: no credits were charged.",
         )
 
 
@@ -764,25 +729,16 @@ async def verify6_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
     if not user:
         await update.message.reply_text("Please register first using /start.")
         return
-    if user["balance"] < VERIFY_COST:
-        await update.message.reply_text(
-            get_insufficient_balance_message(user["balance"])
-        )
-        return
 
     verification_id = MilitaryVerifier.parse_verification_id(url)
     if not verification_id:
         await update.message.reply_text("Invalid SheerID URL. Please check and try again.")
         return
 
-    if not db.deduct_balance(user_id, VERIFY_COST):
-        await update.message.reply_text("Failed to deduct credits. Please try again later.")
-        return
-
     processing_msg = await update.message.reply_text(
         f"🎖️ Starting ChatGPT Military verification...\n"
         f"Verification ID: {verification_id}\n"
-        f"Deducted {VERIFY_COST} credit(s)\n\n"
+        f"Cost: FREE (0 credits)\n\n"
         f"{_queue_notice(captcha_token)}"
     )
 
@@ -807,7 +763,6 @@ async def verify6_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
         if result["success"]:
             await _safe_edit_text(processing_msg, _submission_message(result, "ChatGPT Military"))
         else:
-            db.add_balance(user_id, VERIFY_COST)
             error_msg = result.get("message", "Unknown error")
             if _captcha_problem(result):
                 await _safe_edit_text(
@@ -825,17 +780,16 @@ async def verify6_command(update: Update, context: ContextTypes.DEFAULT_TYPE, db
                     f"❌ ChatGPT Military: verification failed\n"
                     f"Verification ID: {verification_id}\n"
                     f"Reason: {_short_reason(error_msg)}\n\n"
-                    f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+                    "🎉 Free mode: no credits were charged.",
                 )
     except Exception as e:
         logger.error("Military verification error: %s", e)
-        db.add_balance(user_id, VERIFY_COST)
         await _safe_edit_text(
             processing_msg,
             f"❌ ChatGPT Military: verification stopped before it finished\n"
             f"Verification ID: {verification_id}\n"
             f"Reason: {_short_reason(e)}\n\n"
-            f"Refunded {VERIFY_COST} credit(s); this does not refund any solver fee.",
+            "🎉 Free mode: no credits were charged.",
         )
 
 

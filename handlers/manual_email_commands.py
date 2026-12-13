@@ -12,7 +12,7 @@ import re
 import time
 from typing import Dict, Optional
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from database_mysql import Database
@@ -36,6 +36,86 @@ logger = logging.getLogger(__name__)
 
 
 
+def _ask_details_keyboard() -> InlineKeyboardMarkup:
+    """Inline buttons so users can pick auto temp inbox or cancel without typing."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("🤖 Auto Temp Inbox", callback_data="verify7:auto")],
+            [InlineKeyboardButton("❌ Cancel", callback_data="verify7:cancel")],
+        ]
+    )
+
+
+async def _reply_with_markup(message, text: str, reply_markup=None):
+    """Send reply_markup when supported, falling back for minimal test fakes."""
+    if reply_markup is not None:
+        try:
+            return await message.reply_text(text, reply_markup=reply_markup)
+        except TypeError:
+            pass
+    return await message.reply_text(text)
+
+
+def has_active_session(user_id: int) -> bool:
+    """Return True when the user has an open /verify7 session."""
+    return user_id in _sessions
+
+
+def cancel_session(user_id: int) -> bool:
+    """Close and remove any open /verify7 session for the user."""
+    session = _sessions.pop(user_id, None)
+    if not session:
+        return False
+    verifier = session.get("verifier")
+    if verifier is not None:
+        try:
+            verifier.close()
+        except Exception:
+            pass
+    box = session.get("code_queue")
+    if box is not None:
+        box.put("")
+    return True
+
+
+async def trigger_auto_request(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, db: Database
+) -> None:
+    """Start /verify7 using the bot's temporary inbox from a button callback."""
+    user_id = update.effective_user.id
+    session = _sessions.get(user_id)
+    query = getattr(update, "callback_query", None)
+    if not session or session.get("awaiting") != "details":
+        if query and query.message:
+            await query.message.reply_text(
+                "This verification prompt is no longer active. Tap 📧 Gemini (Own Email) to start a new one."
+            )
+        return
+
+    name = session.get("name") or {}
+    first_name = name.get("first_name", "")
+    last_name = name.get("last_name", "")
+    if not first_name:
+        picked = NameGenerator.generate()
+        first_name, last_name = picked["first_name"], picked["last_name"]
+    _sessions.pop(user_id, None)
+    await _delete_message(session.pop("details_message", None))
+    asyncio.create_task(
+        _run(
+            update,
+            context,
+            db,
+            session,
+            {
+                "first_name": first_name,
+                "last_name": last_name,
+                "email": "",
+                "auto": True,
+            },
+        )
+    )
+
+
 async def _delete_message(message) -> None:
     """Remove a question the bot no longer needs, so the chat stays clean."""
     if message is None:
@@ -55,9 +135,8 @@ def _env_int(name: str, default: int) -> int:
     return value if value > 0 else default
 
 
-# This command costs more than a normal run because a person answers two
-# questions during it, and the bot waits for that person.
-COST = 2
+# Free mode: /verify7 costs 0 credits.
+COST = 0
 # The wait and the number of open questions can be tuned for a busy server.
 CODE_WAIT_SECONDS = min(max(_env_int("VERIFY7_CODE_WAIT", 900), 60), 3600)
 MAX_WAITING = _env_int("VERIFY7_MAX_WAITING", 300)
@@ -73,10 +152,10 @@ PLAIN_CODE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 _sessions: Dict[int, dict] = {}
 
 ASK_DETAILS = (
-    "✅ Link accepted — nothing charged yet.\n"
+    "✅ Link accepted — 100% FREE (0 credits).\n"
     f"{RULE}\n"
     "🪪 Student card name: {first_name} {last_name}\n"
-    f"💳 Cost: {COST} credit(s), taken when you send the address.\n"
+    "🎉 Free mode: no credits required.\n"
     f"{RULE}\n"
     "📮 Send one of these:\n"
     "• an address you can open now\n"
@@ -274,7 +353,7 @@ async def verify7_command(
             "• You send an email inbox you can open.\n"
             "• SheerID sends its code there; the bot asks you for it.\n"
             "• Send the word auto to use the bot's own temporary inbox.\n"
-            f"\n💳 Cost: {COST} credit(s)."
+            "\n💳 Cost: FREE (0 credits)."
         )
         return
 
@@ -290,13 +369,6 @@ async def verify7_command(
         await update.message.reply_text(
             "The bot is at its limit for verifications that wait for an email code.\n"
             "Try again in a few minutes.\nNo credit was taken."
-        )
-        return
-
-    if user["balance"] < COST:
-        await update.message.reply_text(
-            f"This command costs {COST} credit(s). Your balance is "
-            f"{user['balance']}.\nNo credit was taken."
         )
         return
 
@@ -336,8 +408,10 @@ async def verify7_command(
     reply = ASK_DETAILS.format(
         first_name=name["first_name"], last_name=name["last_name"], local=local
     )
-    question = await update.message.reply_text(
-        f"🔗 ID: {verification_id}\n\n" + reply
+    question = await _reply_with_markup(
+        update.message,
+        f"🔗 ID: {verification_id}\n\n" + reply,
+        reply_markup=_ask_details_keyboard(),
     )
     # Kept so the question can be removed once the answer arrives.
     _sessions[user_id]["details_message"] = question
@@ -357,16 +431,7 @@ async def manual_email_reply(
         return
 
     if text.lower() in ("/cancel", "cancel", "إلغاء"):
-        verifier = session.get("verifier")
-        if verifier is not None:
-            try:
-                verifier.close()
-            except Exception:
-                pass
-        _sessions.pop(user_id, None)
-        box = session.get("code_queue")
-        if box is not None:
-            box.put("")
+        cancel_session(user_id)
         await update.message.reply_text(
             "Stopped.\nThe verification link stays open at SheerID; "
             "run the command again with the same link when you are ready."
@@ -473,7 +538,7 @@ async def _run(
         f"{RULE}\n"
         f"🔗 ID: {verification_id}\n"
         f"📮 Email: {shown_email}\n"
-        f"💳 Cost: {COST} credit(s)\n"
+        "💳 Cost: FREE (0 credits)\n"
         f"⚙️ Starting…",
     )
 
@@ -575,8 +640,6 @@ async def _run(
             if _sessions.get(user_id) is session:
                 _sessions.pop(user_id, None)
 
-    charged = {"value": False}
-
     def work() -> dict:
         verifier = session.get("verifier")
         owns_verifier = verifier is None
@@ -599,11 +662,6 @@ async def _run(
                     opener()
                 except Exception as exc:
                     raise RuntimeError(f"browser unavailable: {exc}") from exc
-            # Credit is taken only after the browser is open, so a browser
-            # failure never charges the user.
-            if not db.deduct_balance(user_id, COST):
-                raise RuntimeError("could not deduct credits")
-            charged["value"] = True
             problem = verifier.check_problem(allow_email_loop=True)
             if problem:
                 raise RuntimeError(problem)
@@ -661,9 +719,6 @@ async def _run(
         if result["success"]:
             await _safe_edit_text(status, _submission_message(result, SERVICE_NAME))
         else:
-            if charged["value"]:
-                db.add_balance(user_id, COST)
-                charged["value"] = False
             if result.get("step_error"):
                 await _safe_edit_text(status, _step_failure_message(result))
             else:
@@ -673,18 +728,15 @@ async def _run(
                     f"{RULE}\n"
                     f"🔗 ID: {verification_id}\n"
                     f"🔍 Reason: {_short_reason(result.get('message', 'Unknown error'))}\n"
-                    f"💳 Refunded {COST} credit(s) — solver fees are not refunded.",
+                    "🎉 Free mode: no credits were charged.",
                 )
     except Exception as exc:
         logger.error("%s verification error: %s", SERVICE_NAME, exc)
-        if charged["value"]:
-            db.add_balance(user_id, COST)
-            charged["value"] = False
         await _safe_edit_text(
             status,
             f"❌ {SERVICE_NAME}: stopped before it finished\n"
             f"{RULE}\n"
             f"🔗 ID: {verification_id}\n"
             f"🔍 Reason: {_short_reason(exc)}\n"
-            f"💳 Refunded {COST} credit(s) — solver fees are not refunded.",
+            "🎉 Free mode: no credits were charged.",
         )

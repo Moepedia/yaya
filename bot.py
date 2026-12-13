@@ -9,8 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Optional
 
+from telegram import BotCommand
 from telegram.error import NetworkError
-from telegram.ext import Application, CommandHandler, MessageHandler, PreCheckoutQueryHandler, filters
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    MessageHandler,
+    PreCheckoutQueryHandler,
+    filters,
+)
 from telegram.request import HTTPXRequest
 
 from config import ADMIN_USER_ID, BOT_TOKEN
@@ -37,7 +45,11 @@ from handlers.verify_commands import (
 )
 from handlers.manual_email_commands import (
     verify7_command,
-    manual_email_reply,
+)
+from handlers.menu_commands import (
+    menu_callback,
+    menu_command,
+    text_input_router,
 )
 from handlers.admin_commands import (
     addbalance_command,
@@ -65,7 +77,6 @@ from handlers.payment_commands import (
     setpackages_command,
     resetpackages_command,
 )
-from utils import payments
 from utils import platforms
 from utils.captcha_solver import reset_solver_cache
 from utils.concurrency import start_load_monitoring, stop_load_monitoring
@@ -141,6 +152,27 @@ async def post_init(application: Application) -> None:
     )
     logger.info("Verification thread workers: %s", workers)
     await start_load_monitoring()
+    try:
+        await application.bot.set_my_commands(
+            [
+                BotCommand("menu", "Open interactive button menu"),
+                BotCommand("start", "Start & show buttons"),
+                BotCommand("verify", "Gemini One Pro (FREE)"),
+                BotCommand("verify2", "ChatGPT Teacher K12 (FREE)"),
+                BotCommand("verify3", "Spotify Student (FREE)"),
+                BotCommand("verify5", "YouTube Student Premium (FREE)"),
+                BotCommand("verify6", "ChatGPT Military (FREE)"),
+                BotCommand("verify7", "Gemini One Own Email (FREE)"),
+                BotCommand("history", "Recent verifications"),
+                BotCommand("check", "Check verification status"),
+                BotCommand("balance", "Free access status"),
+                BotCommand("invite", "Share invite link"),
+                BotCommand("about", "About this bot"),
+                BotCommand("help", "Show all commands"),
+            ]
+        )
+    except Exception as exc:
+        logger.warning("Could not set bot command menu: %s", exc)
 
 
 async def post_shutdown(application: Application) -> None:
@@ -197,6 +229,7 @@ def register_handlers(application: Application, db: Database) -> None:
     """Register every command and payment handler on the application."""
     # User commands (pass db via partial)
     application.add_handler(CommandHandler("start", partial(start_command, db=db)))
+    application.add_handler(CommandHandler("menu", partial(menu_command, db=db)))
     application.add_handler(CommandHandler("about", partial(about_command, db=db)))
     application.add_handler(CommandHandler("help", partial(help_command, db=db)))
     application.add_handler(CommandHandler("balance", partial(balance_command, db=db)))
@@ -243,12 +276,13 @@ def register_handlers(application: Application, db: Database) -> None:
     application.add_handler(
         MessageHandler(filters.SUCCESSFUL_PAYMENT, partial(successful_payment_handler, db=db))
     )
-    # Registered last: it answers the questions /verify7 asks. Every command
-    # handler above is checked first, so normal commands are not swallowed.
+    application.add_handler(CallbackQueryHandler(partial(menu_callback, db=db)))
+    # Registered last: handles bottom reply-keyboard buttons, pending menu
+    # prompts (URL/ID), and /verify7 replies without swallowing commands.
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.SUCCESSFUL_PAYMENT,
-            partial(manual_email_reply, db=db),
+            partial(text_input_router, db=db),
         )
     )
 
@@ -316,31 +350,8 @@ async def _async_main() -> None:
                     " and ".join(missing),
                 )
 
-        # Report the payment process state (provider tokens are never logged)
-        payment_status = payments.describe_payment_status(db)
-        if payment_status["ready"]:
-            logger.info(
-                "Payment process ready: provider=%s, charge currency=%s, %s package(s) [%s]",
-                payment_status["provider"],
-                payment_status["charge_currency"],
-                len(payment_status["packages"]),
-                payment_status["packages_source"],
-            )
-        else:
-            logger.warning(
-                "Payment process is not ready (provider=%s, token set=%s); "
-                "users cannot buy credits until it is configured",
-                payment_status["provider"],
-                payment_status["token_set"],
-            )
-        if payment_status["provider"] == payments.PROVIDER_STARS:
-            logger.info(
-                "Telegram Stars is active: invoices use currency=%s and need no "
-                "provider token (%s Stars per %s, refunds go through refundStarPayment)",
-                payment_status["charge_currency"],
-                payment_status["stars"]["per_usd"],
-                payment_status["currency"],
-            )
+        # Report free mode status
+        logger.info("Free mode active: all verification features are 100% free (payments disabled)")
 
         application = (
             Application.builder()
@@ -372,6 +383,7 @@ async def _async_main() -> None:
                 pass
 
         await application.initialize()
+        await post_init(application)
         await application.start()
         await application.updater.start_polling(drop_pending_updates=True)
         _phrases = [
@@ -406,6 +418,7 @@ async def _async_main() -> None:
         await application.updater.stop()
         await application.stop()
         await application.shutdown()
+        await post_shutdown(application)
         logger.info("Bot stopped gracefully.")
 
     except Exception as e:
