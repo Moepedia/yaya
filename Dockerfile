@@ -1,10 +1,10 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
-# Chromium system libraries. This list matches the error from
-# `playwright install chromium` on Debian 12.
+# Chromium system libraries & process tools for Debian 12 (Bookworm).
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    procps \
     libglib2.0-0 \
     libnss3 \
     libgbm1 \
